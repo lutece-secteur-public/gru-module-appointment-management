@@ -84,6 +84,7 @@ import fr.paris.lutece.plugins.workflowcore.service.state.StateService;
 import fr.paris.lutece.plugins.appointment.modules.management.business.indexer.AppointmentIndexerAction;
 import fr.paris.lutece.plugins.appointment.modules.management.business.indexer.AppointmentIndexerActionHome;
 import fr.paris.lutece.portal.business.indexeraction.IndexerAction;
+import fr.paris.lutece.portal.service.init.AppInit;
 import fr.paris.lutece.portal.service.message.SiteMessageException;
 import fr.paris.lutece.portal.service.search.IndexationService;
 import fr.paris.lutece.portal.service.search.SearchItem;
@@ -104,6 +105,10 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     private static final String INDEXER_VERSION = "1.0.0";
     private static final String PROPERTY_INDEXER_ENABLE = "appointment-management.globalIndexer.enable";
     private static final int TAILLE_LOT = AppPropertiesService.getPropertyInt( "appointment-management.index.writer.commit.size", 100 );
+    private static final String PROPERTY_STARTUP_WAIT = "appointment-management.globalIndexer.startupWaitSeconds";
+    private static final int DEFAULT_STARTUP_WAIT = 3600;
+    private static final long STARTUP_POLL_DELAY = 2000L;
+    private static final String THREAD_INITIAL_INDEXING = "appointment-management-initial-indexing";
 
     @Inject
     private LuceneAppointmentIndexFactory _luceneAppointmentIndexFactory;
@@ -121,26 +126,106 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
      * CDI startup observer - registers the indexer when the application starts, and builds the whole index in the
      * background when the index directory holds none (a fresh site, a site migrated from v7, a new node, an index
      * directory wiped by a redeployment): the core only rebuilds indexers when its own index is missing.
+     * <p>
+     * Nothing is read from the database on the startup thread: an exception thrown here would fail the whole
+     * deployment, whereas the core answers 503 while its startup is failed (database not reachable). The background
+     * task waits for the services to be started before it reads anything.
+     * </p>
      * @param context the servlet context
      */
     public void onStartup( @Observes @Initialized( ApplicationScoped.class ) ServletContext context )
     {
         IndexationService.registerIndexer( this );
-        if ( isEnable( ) && !isIndexPresent( ) )
+        if ( isEnable( ) )
         {
-            try
+            startThread( this::buildMissingIndex, THREAD_INITIAL_INDEXING );
+        }
+    }
+
+    /**
+     * Background task of the startup: once the services are started, builds the whole index when the index directory
+     * holds none. Any error is logged, never thrown.
+     */
+    void buildMissingIndex( )
+    {
+        try
+        {
+            if ( !waitForServicesStarted( ) )
             {
+                AppLogService.error( "The Lutece services are not started: the missing appointment index is not built at startup" );
+                return;
+            }
+            if ( !isIndexPresent( ) )
+            {
+                AppLogService.info( "No appointment index found: building it" );
                 indexDocuments( );
             }
-            catch( IOException | InterruptedException | SiteMessageException e )
-            {
-                AppLogService.error( "Unable to build the appointment index", e );
-                if ( e instanceof InterruptedException )
-                {
-                    Thread.currentThread( ).interrupt( );
-                }
-            }
         }
+        catch( InterruptedException e )
+        {
+            AppLogService.error( "The build of the appointment index at startup was interrupted", e );
+            Thread.currentThread( ).interrupt( );
+        }
+        catch( Exception e )
+        {
+            AppLogService.error( "Unable to build the appointment index at startup", e );
+        }
+    }
+
+    /**
+     * Wait until the Lutece services are started, for appointment-management.globalIndexer.startupWaitSeconds at most
+     *
+     * @return true when the services are started
+     * @throws InterruptedException
+     *             if the thread is interrupted while waiting
+     */
+    private boolean waitForServicesStarted( ) throws InterruptedException
+    {
+        long lEnd = System.currentTimeMillis( ) + 1000L * AppPropertiesService.getPropertyInt( PROPERTY_STARTUP_WAIT, DEFAULT_STARTUP_WAIT );
+        while ( !isServicesStarted( ) )
+        {
+            if ( System.currentTimeMillis( ) >= lEnd )
+            {
+                return false;
+            }
+            Thread.sleep( STARTUP_POLL_DELAY );
+        }
+        return true;
+    }
+
+    /**
+     * Tell whether the Lutece services are started (database reachable, plugins initialized)
+     *
+     * @return true when they are started
+     */
+    protected boolean isServicesStarted( )
+    {
+        return AppInit.isWebappSuccessfullyLoaded( );
+    }
+
+    /**
+     * Start a daemon thread
+     *
+     * @param runnable
+     *            the task
+     * @param strName
+     *            the name of the thread
+     */
+    protected void startThread( Runnable runnable, String strName )
+    {
+        Thread thread = new Thread( runnable, strName );
+        thread.setDaemon( true );
+        thread.start( );
+    }
+
+    /**
+     * Read the identifiers of all the appointments
+     *
+     * @return the identifiers
+     */
+    protected List<Integer> findAllAppointmentIds( )
+    {
+        return AppointmentHome.selectAllAppointmentId( );
     }
 
     /**
@@ -200,26 +285,13 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     @Override
     public void indexDocuments( ) throws IOException, InterruptedException, SiteMessageException
     {
-        List<Integer> listAppointmentId = AppointmentHome.selectAllAppointmentId( );
-
-
+        // the appointments are read and the index is emptied by the indexing thread: the caller (the startup task, the
+        // core indexing) never fails on the database or on the index
         _bIndexToLunch.set( true );
 
         if ( _bIndexIsRunning.compareAndSet( false, true ) )
         {
-            try
-            {
-                deleteIndex( );
-                new Thread( new IndexerRunnable( listAppointmentId ) ).start( );
-            }
-            catch( RuntimeException e )
-            {
-                // the index writer may be unusable (write lock replaced, writer closed): drop it so that the next
-                // indexing opens a new one, and let the next indexing run
-                AppLogService.error( "Unable to start the appointment indexing", e );
-                resetIndexWriter( );
-                _bIndexIsRunning.set( false );
-            }
+            new Thread( new IndexerRunnable( true ) ).start( );
         }
     }
 
@@ -238,7 +310,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         _bIndexToLunch.set( true );
         if ( _bIndexIsRunning.compareAndSet( false, true ) )
         {
-            new Thread( new IndexerRunnable( ) ).start( );
+            new Thread( new IndexerRunnable( false ) ).start( );
         }
     }
 
@@ -457,18 +529,22 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
     }
 
-    private class IndexerRunnable implements Runnable
+    /**
+     * Indexing task. The thread that starts it has set the running flag, which the task resets at its end. Any error is
+     * logged, never thrown.
+     */
+    class IndexerRunnable implements Runnable
     {
-        private final List<Integer> _idList;
+        private final boolean _bFullIndex;
 
-        public IndexerRunnable( List<Integer> idList )
+        /**
+         * @param bFullIndex
+         *            true to rebuild the whole index from all the appointments, then process the queued actions; false
+         *            to process the queued actions only
+         */
+        IndexerRunnable( boolean bFullIndex )
         {
-            _idList = new ArrayList<>( idList );
-        }
-
-        public IndexerRunnable( )
-        {
-            _idList = new ArrayList<>( );
+            _bFullIndex = bFullIndex;
         }
 
         @Override
@@ -476,7 +552,13 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         {
             try
             {
-                processIdList( _idList );
+                if ( _bFullIndex )
+                {
+                    // read before emptying the index: a database failure leaves the current index as it is
+                    List<Integer> listAppointmentId = findAllAppointmentIds( );
+                    deleteIndex( );
+                    processIdList( listAppointmentId );
+                }
                 while ( _bIndexToLunch.compareAndSet( true, false ) )
                 {
                     processIndexing( );
@@ -484,9 +566,10 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( Exception e )
             {
-                AppLogService.error( e.getMessage( ), e );
+                // the index writer may be unusable (write lock replaced, writer closed): drop it so that the next
+                // indexing opens a new one
+                AppLogService.error( "Unable to index the appointments", e );
                 resetIndexWriter( );
-                Thread.currentThread( ).interrupt( );
             }
             finally
             {
@@ -496,7 +579,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             // started nothing: start again for it
             if ( _bIndexToLunch.get( ) && _bIndexIsRunning.compareAndSet( false, true ) )
             {
-                new Thread( new IndexerRunnable( ) ).start( );
+                new Thread( new IndexerRunnable( false ) ).start( );
             }
         }
 

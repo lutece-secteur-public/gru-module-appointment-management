@@ -37,8 +37,11 @@ import java.io.IOException;
 import java.lang.reflect.Field;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import org.apache.lucene.document.Document;
 import org.apache.lucene.document.IntPoint;
@@ -47,6 +50,7 @@ import org.apache.lucene.index.IndexWriter;
 import org.apache.lucene.search.IndexSearcher;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
+import jakarta.enterprise.inject.Vetoed;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -55,6 +59,7 @@ import org.junit.jupiter.api.io.TempDir;
 import fr.paris.lutece.plugins.appointment.modules.management.business.search.AppointmentSearchItem;
 import fr.paris.lutece.portal.business.indexeraction.IndexerAction;
 import fr.paris.lutece.portal.business.indexeraction.IndexerActionHome;
+import fr.paris.lutece.portal.service.util.AppException;
 import fr.paris.lutece.test.LuteceTestCase;
 
 /**
@@ -88,15 +93,143 @@ public class LuteceAppointmentSearchIndexerTest extends LuteceTestCase
         }
     }
 
+    /**
+     * Indexer whose reads of all the appointments are counted (and fail while the database is "down"), whose startup
+     * thread is kept instead of being started, and which sees the services as started from a given check
+     */
+    @Vetoed
+    private static class StartupIndexer extends LuteceAppointmentSearchIndexer
+    {
+        private final AtomicInteger _nReads = new AtomicInteger( );
+        private final AtomicBoolean _bDatabaseDown = new AtomicBoolean( );
+        private final AtomicInteger _nStartedChecks = new AtomicInteger( );
+        private volatile int _nChecksBeforeStarted;
+        private volatile int _nChecksAtFirstRead = -1;
+        private final List<Runnable> _listStartupTasks = Collections.synchronizedList( new ArrayList<>( ) );
+
+        @Override
+        public boolean isEnable( )
+        {
+            return true;
+        }
+
+        @Override
+        protected boolean isServicesStarted( )
+        {
+            return _nStartedChecks.incrementAndGet( ) > _nChecksBeforeStarted;
+        }
+
+        @Override
+        protected void startThread( Runnable runnable, String strName )
+        {
+            _listStartupTasks.add( runnable );
+        }
+
+        @Override
+        protected List<Integer> findAllAppointmentIds( )
+        {
+            if ( _nReads.incrementAndGet( ) == 1 )
+            {
+                _nChecksAtFirstRead = _nStartedChecks.get( );
+            }
+            if ( _bDatabaseDown.get( ) )
+            {
+                throw new AppException( "Database access error" );
+            }
+            return super.findAllAppointmentIds( );
+        }
+    }
+
     @BeforeEach
     public void setUpIndexer( ) throws Exception
     {
         _factory = new TestIndexFactory( _indexPath );
         _indexer = new LuteceAppointmentSearchIndexer( );
+        setIndexFactory( _indexer );
+        waitEndOfIndexing( );
+    }
+
+    private void setIndexFactory( LuteceAppointmentSearchIndexer indexer ) throws ReflectiveOperationException
+    {
         Field field = LuteceAppointmentSearchIndexer.class.getDeclaredField( "_luceneAppointmentIndexFactory" );
         field.setAccessible( true );
-        field.set( _indexer, _factory );
+        field.set( indexer, _factory );
+    }
+
+    /**
+     * LUT-36271: the startup observer reads nothing from the database, even when the database fails; the background task
+     * it leaves logs the failure instead of throwing it, and leaves the indexer ready for the next indexing
+     */
+    @Test
+    public void testStartupObserverDoesNotReadTheDatabase( ) throws Exception
+    {
+        StartupIndexer indexer = new StartupIndexer( );
+        setIndexFactory( indexer );
+        indexer._bDatabaseDown.set( true );
+
+        indexer.onStartup( null );
+
+        assertEquals( 0, indexer._nReads.get( ), "The startup observer read the appointments" );
+        assertEquals( 0, indexer._nStartedChecks.get( ), "The startup observer did the work of the background task" );
+        assertEquals( 1, indexer._listStartupTasks.size( ), "No background task was started" );
+
+        // the background task, run by hand: the index is missing, the read fails in the indexing thread
+        indexer._listStartupTasks.get( 0 ).run( );
         waitEndOfIndexing( );
+
+        assertEquals( 1, indexer._nReads.get( ) );
+        assertFalse( isIndexRunning( ), "The indexer is still marked as running after a failed read" );
+    }
+
+    /**
+     * LUT-36271: the background task of the startup reads nothing before the services are started
+     */
+    @Test
+    public void testStartupTaskWaitsForTheServices( ) throws Exception
+    {
+        StartupIndexer indexer = new StartupIndexer( );
+        setIndexFactory( indexer );
+        indexer._nChecksBeforeStarted = 1;
+
+        indexer.buildMissingIndex( );
+        waitEndOfIndexing( );
+
+        assertEquals( 1, indexer._nReads.get( ) );
+        assertEquals( 2, indexer._nChecksAtFirstRead, "The appointments were read before the services were started" );
+        try ( Directory directory = FSDirectory.open( _indexPath ) )
+        {
+            assertTrue( DirectoryReader.indexExists( directory ) );
+        }
+    }
+
+    /**
+     * LUT-36271: the full indexing task, run by hand, empties the index and indexes all the appointments, as
+     * indexDocuments did on the caller thread before
+     */
+    @Test
+    public void testFullIndexingTaskRunByHand( ) throws Exception
+    {
+        int nStaleIdAppointment = 987655;
+        Document doc = new Document( );
+        doc.add( new IntPoint( AppointmentSearchItem.FIELD_ID_APPOINTMENT, nStaleIdAppointment ) );
+        IndexWriter writer = _factory.getIndexWriter( true );
+        writer.addDocument( doc );
+        writer.commit( );
+        assertEquals( 1, countDocuments( nStaleIdAppointment ) );
+
+        StartupIndexer indexer = new StartupIndexer( );
+        setIndexFactory( indexer );
+        getIndexRunningFlag( ).set( true );
+        indexer.new IndexerRunnable( true ).run( );
+        waitEndOfIndexing( );
+
+        assertEquals( 1, indexer._nReads.get( ) );
+        assertFalse( isIndexRunning( ) );
+        assertEquals( 0, countDocuments( nStaleIdAppointment ), "The full indexing did not empty the index" );
+        try ( Directory directory = FSDirectory.open( _indexPath ); DirectoryReader reader = DirectoryReader.open( directory ) )
+        {
+            assertEquals( indexer.findAllAppointmentIds( ).size( ), reader.numDocs( ), "Not every appointment was indexed" );
+        }
     }
 
     @AfterEach
