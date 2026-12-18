@@ -33,8 +33,15 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.management.service.search;
 
-public class AppointmentSortConfig
+import java.io.Serializable;
+
+/**
+ * Sort of the multiview, kept in the session scoped multiview bean: serializable for a session shared between instances
+ */
+public class AppointmentSortConfig implements Serializable
 {
+    private static final long serialVersionUID = 4512309871365140228L;
+
     private final String _strSortAttributeName;
     private final boolean _bDescSort;
 
