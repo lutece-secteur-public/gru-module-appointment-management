@@ -33,6 +33,7 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.management.web;
 
+import java.sql.Date;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -55,6 +56,7 @@ import fr.paris.lutece.plugins.appointment.business.form.FormHome;
 import fr.paris.lutece.plugins.appointment.modules.management.business.search.AppointmentSearchItem;
 import fr.paris.lutece.plugins.appointment.modules.management.business.search.MultiviewFilter;
 import fr.paris.lutece.plugins.appointment.modules.management.service.IAppointmentSearchService;
+import fr.paris.lutece.plugins.appointment.modules.management.service.search.AppointmentSearchEngine;
 import fr.paris.lutece.plugins.appointment.modules.management.service.search.AppointmentSortConfig;
 import fr.paris.lutece.plugins.appointment.service.AppointmentResourceIdService;
 import fr.paris.lutece.plugins.appointment.service.AppointmentService;
@@ -95,6 +97,10 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
     private static final String PARAMETER_SEARCH = "Search";
     private static final String PARAMETER_RESET = "reset";
     private static final String PARAMETER_SELECTED_DEFAULT_FIELD = "selectedDefaultFieldList";
+    private static final String PARAMETER_STARTING_DATE = "startingDateOfSearch";
+    private static final String PARAMETER_STARTING_TIME = "startingTimeOfSearch";
+    private static final String PARAMETER_ENDING_DATE = "endingDateOfSearch";
+    private static final String PARAMETER_ENDING_TIME = "endingTimeOfSearch";
 
     // Views
     private static final String MULTIVIEW_APPOINTMENTS = "multiview_appointments";
@@ -109,6 +115,12 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
     private static final String PROPERTY_PAGE_TITLE_MULTIVIEW_APPOINTMENTS = "module.appointment.management.multiview.appointment.pageTitle";
     private static final String UNRESERVED = "appointment.message.labelStatusUnreserved";
     private static final String RESERVED = "appointment.message.labelStatusReserved";
+
+    // Messages
+    private static final String MESSAGE_INVALID_STARTING_DATE = "module.appointment.management.multiview.errorInvalidStartingDate";
+    private static final String MESSAGE_INVALID_STARTING_TIME = "module.appointment.management.multiview.errorInvalidStartingTime";
+    private static final String MESSAGE_INVALID_ENDING_DATE = "module.appointment.management.multiview.errorInvalidEndingDate";
+    private static final String MESSAGE_INVALID_ENDING_TIME = "module.appointment.management.multiview.errorInvalidEndingTime";
 
     // Marks
     private static final String MARK_APPOINTMENT_LIST = "appointment_list";
@@ -157,9 +169,12 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
             {
                 _filter = new MultiviewFilter( );
             }
-            // Populate the filter
-            populate( _filter, request );
-            _strCurrentPageIndex = "1";
+            // Populate the filter, unless its period is invalid: an invalid filter is not kept in the session
+            if ( isSearchPeriodValid( request ) )
+            {
+                populate( _filter, request );
+                _strCurrentPageIndex = "1";
+            }
         }
         else
             if ( request.getParameter( PARAMETER_RESET ) != null || _filter == null )
@@ -228,6 +243,47 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
         addInfo( "appointment.export.async.message", locale );
 
         return getMultiviewAppointments( request );
+    }
+
+    /**
+     * Check the dates and the hours of the period of a new search. An invalid value is reported by an error message.
+     * 
+     * @param request
+     *            The request of the search
+     * @return true if the dates and the hours of the request are empty or valid
+     */
+    private boolean isSearchPeriodValid( HttpServletRequest request )
+    {
+        // The dates are converted as the filter will be: a date that the conversion cannot read becomes null
+        MultiviewFilter filter = new MultiviewFilter( );
+        populate( filter, request );
+
+        boolean bValid = isDateValid( request.getParameter( PARAMETER_STARTING_DATE ), filter.getStartingDateOfSearch( ), MESSAGE_INVALID_STARTING_DATE );
+        bValid &= isTimeValid( request.getParameter( PARAMETER_STARTING_TIME ), MESSAGE_INVALID_STARTING_TIME );
+        bValid &= isDateValid( request.getParameter( PARAMETER_ENDING_DATE ), filter.getEndingDateOfSearch( ), MESSAGE_INVALID_ENDING_DATE );
+        bValid &= isTimeValid( request.getParameter( PARAMETER_ENDING_TIME ), MESSAGE_INVALID_ENDING_TIME );
+
+        return bValid;
+    }
+
+    private boolean isDateValid( String strDate, Date date, String strErrorKey )
+    {
+        if ( StringUtils.isNotBlank( strDate ) && date == null )
+        {
+            addError( strErrorKey, getLocale( ) );
+            return false;
+        }
+        return true;
+    }
+
+    private boolean isTimeValid( String strTime, String strErrorKey )
+    {
+        if ( StringUtils.isNotBlank( strTime ) && AppointmentSearchEngine.parseTime( strTime ) == null )
+        {
+            addError( strErrorKey, getLocale( ) );
+            return false;
+        }
+        return true;
     }
 
     private void initiatePaginatorProperties( HttpServletRequest request )

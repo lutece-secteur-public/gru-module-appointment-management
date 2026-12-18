@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import java.time.format.DateTimeParseException;
 import java.util.List;
 
 import jakarta.enterprise.context.ApplicationScoped;
@@ -169,6 +170,30 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
         return builder.build( );
     }
 
+    /**
+     * Parse an hour of the period of the search (HH:mm, or HH:mm:ss)
+     * 
+     * @param strTime
+     *            The hour
+     * @return the hour, or null if it is empty or malformed
+     */
+    public static LocalTime parseTime( String strTime )
+    {
+        if ( StringUtils.isBlank( strTime ) )
+        {
+            return null;
+        }
+        try
+        {
+            return LocalTime.parse( strTime.trim( ) );
+        }
+        catch( DateTimeParseException e )
+        {
+            AppLogService.debug( "Malformed hour ignored in the appointment search filter" );
+            return null;
+        }
+    }
+
     private Query createDateRangeQuery( MultiviewFilter filter )
     {
         Query query = null;
@@ -176,9 +201,11 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
         if ( filter.getStartingDateOfSearch( ) != null )
         {
             LocalDate startingDate = filter.getStartingDateOfSearch( ).toLocalDate( );
-            if ( StringUtils.isNotEmpty( filter.getStartingTimeOfSearch( ) ) )
+            // A malformed hour (stored in the session filter by an earlier request) is ignored
+            LocalTime startingTime = parseTime( filter.getStartingTimeOfSearch( ) );
+            if ( startingTime != null )
             {
-                startingTimestamp = Timestamp.valueOf( startingDate.atTime( LocalTime.parse( filter.getStartingTimeOfSearch( ) ) ) );
+                startingTimestamp = Timestamp.valueOf( startingDate.atTime( startingTime ) );
             }
             else
             {
@@ -189,9 +216,10 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
         if ( filter.getEndingDateOfSearch( ) != null )
         {
             LocalDate startingDate = filter.getEndingDateOfSearch( ).toLocalDate( );
-            if ( StringUtils.isNotEmpty( filter.getEndingTimeOfSearch( ) ) )
+            LocalTime endingTime = parseTime( filter.getEndingTimeOfSearch( ) );
+            if ( endingTime != null )
             {
-                endingTimestamp = Timestamp.valueOf( startingDate.atTime( LocalTime.parse( filter.getEndingTimeOfSearch( ) ) ) );
+                endingTimestamp = Timestamp.valueOf( startingDate.atTime( endingTime ) );
             }
             else
             {
