@@ -40,6 +40,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -85,6 +86,7 @@ import fr.paris.lutece.plugins.appointment.modules.management.business.indexer.A
 import fr.paris.lutece.plugins.appointment.modules.management.business.indexer.AppointmentIndexerActionHome;
 import fr.paris.lutece.portal.business.indexeraction.IndexerAction;
 import fr.paris.lutece.portal.service.init.AppInit;
+import fr.paris.lutece.portal.service.i18n.I18nService;
 import fr.paris.lutece.portal.service.message.SiteMessageException;
 import fr.paris.lutece.portal.service.search.IndexationService;
 import fr.paris.lutece.portal.service.search.SearchItem;
@@ -99,6 +101,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
 {
 
     private static final String APPOINTMENTS = "appointments";
+    private static final String PROPERTY_TYPE_LABEL_APPOINTMENTS = "module.appointment.management.search.type.appointments";
     private static final String SUFIX_UID_APPOINTMENTS = "_appointment";
     private static final String INDEXER_NAME = "AppointmentIndexer";
     private static final String INDEXER_DESCRIPTION = "Indexer service for appointment";
@@ -274,6 +277,17 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     public List<String> getListType( )
     {
         return Collections.singletonList( APPOINTMENTS );
+    }
+
+    @Override
+    public String getTypeLabel( String strType, Locale locale )
+    {
+        if ( APPOINTMENTS.equals( strType ) )
+        {
+            return I18nService.getLocalizedString( PROPERTY_TYPE_LABEL_APPOINTMENTS, locale );
+        }
+
+        return IAppointmentSearchIndexer.super.getTypeLabel( strType, locale );
     }
 
     @Override
