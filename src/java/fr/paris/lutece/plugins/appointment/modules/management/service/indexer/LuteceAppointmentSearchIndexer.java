@@ -90,7 +90,9 @@ import fr.paris.lutece.portal.service.i18n.I18nService;
 import fr.paris.lutece.portal.service.message.SiteMessageException;
 import fr.paris.lutece.portal.service.search.IndexationService;
 import fr.paris.lutece.portal.service.search.SearchItem;
-import fr.paris.lutece.portal.service.util.AppLogService;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import fr.paris.lutece.portal.service.util.AppPropertiesService;
 
 /**
@@ -99,6 +101,9 @@ import fr.paris.lutece.portal.service.util.AppPropertiesService;
 @ApplicationScoped
 public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
+    private static final RepeatedErrorLog DOCUMENT_ERRORS = new RepeatedErrorLog( LOGGER );
+    private static final String KEY_DOCUMENT = "document";
 
     private static final String APPOINTMENTS = "appointments";
     private static final String PROPERTY_TYPE_LABEL_APPOINTMENTS = "module.appointment.management.search.type.appointments";
@@ -155,23 +160,23 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         {
             if ( !waitForServicesStarted( ) )
             {
-                AppLogService.error( "The Lutece services are not started: the missing appointment index is not built at startup" );
+                LOGGER.error( "The Lutece services are not started: the missing appointment index is not built at startup" );
                 return;
             }
             if ( !isIndexPresent( ) )
             {
-                AppLogService.info( "No appointment index found: building it" );
+                LOGGER.info( "No appointment index found: building it" );
                 indexDocuments( );
             }
         }
         catch( InterruptedException e )
         {
-            AppLogService.error( "The build of the appointment index at startup was interrupted", e );
+            LOGGER.error( "The build of the appointment index at startup was interrupted", e );
             Thread.currentThread( ).interrupt( );
         }
         catch( Exception e )
         {
-            AppLogService.error( "Unable to build the appointment index at startup", e );
+            LOGGER.error( "Unable to build the appointment index at startup", e );
         }
     }
 
@@ -244,7 +249,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
         catch( IOException e )
         {
-            AppLogService.error( "Unable to read the appointment index directory", e );
+            LOGGER.error( "Unable to read the appointment index directory", e );
             return true;
         }
     }
@@ -339,7 +344,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
         catch( NumberFormatException ne )
         {
-            AppLogService.error( "{} not parseable to an int", strIdDocument, ne );
+            LOGGER.debug( "The id of the document to index is not a number" );
             return new ArrayList<>( 0 );
         }
 
@@ -347,7 +352,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         if ( appointment == null )
         {
             // the appointment was deleted since the indexer action was recorded: nothing left to index
-            AppLogService.debug( "Appointment {} not found, not indexed", nIdAppointment );
+            LOGGER.debug( "Appointment {} not found, not indexed", nIdAppointment );
             return new ArrayList<>( 0 );
         }
         Form form = FormHome.findByPrimaryKey( appointment.getIdForm( ) );
@@ -487,7 +492,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
         catch( IOException e )
         {
-            AppLogService.error( "Unable to delete all docs in index ", e );
+            LOGGER.error( "The appointment index cannot be emptied", e );
         }
         finally
         {
@@ -518,7 +523,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                AppLogService.error( "Unable to close index writer ", e );
+                LOGGER.error( "The changes of the appointment index cannot be committed", e );
             }
         }
     }
@@ -538,7 +543,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException | RuntimeException e )
             {
-                AppLogService.error( "Unable to close the appointment index writer", e );
+                LOGGER.error( "Unable to close the appointment index writer", e );
             }
         }
     }
@@ -582,11 +587,16 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             {
                 // the index writer may be unusable (write lock replaced, writer closed): drop it so that the next
                 // indexing opens a new one
-                AppLogService.error( "Unable to index the appointments", e );
+                LOGGER.error( "Unable to index the appointments", e );
                 resetIndexWriter( );
             }
             finally
             {
+                long lNotIndexed = DOCUMENT_ERRORS.end( KEY_DOCUMENT );
+                if ( lNotIndexed > 0 )
+                {
+                    LOGGER.error( "{} appointment(s) not indexed during this indexing", lNotIndexed );
+                }
                 _bIndexIsRunning.set( false );
             }
             // an action queued after the last check of the loop and before the reset above found the indexer running and
@@ -713,7 +723,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 }
                 catch( Exception e )
                 {
-                    AppLogService.error( "Unable to index appointment with id {}", appointment.getIdAppointment( ), e );
+                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( ) + " cannot be indexed", e );
                 }
 
                 if ( doc != null )
@@ -733,7 +743,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                AppLogService.error( "Unable to index documents", e );
+                LOGGER.error( "The appointments cannot be added to the index", e );
             }
             documentList.clear( );
         }
@@ -746,7 +756,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                AppLogService.error( "Unable to delete document ", e );
+                LOGGER.error( "The appointments cannot be removed from the index", e );
             }
         }
     }

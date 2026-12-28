@@ -67,11 +67,16 @@ import fr.paris.lutece.plugins.appointment.modules.management.business.search.Ap
 import fr.paris.lutece.plugins.appointment.modules.management.business.search.MultiviewFilter;
 import fr.paris.lutece.plugins.appointment.modules.management.service.indexer.LuceneAppointmentIndexFactory;
 import fr.paris.lutece.portal.service.search.LuceneSearchEngine;
-import fr.paris.lutece.portal.service.util.AppLogService;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 @ApplicationScoped
 public class AppointmentSearchEngine implements IAppointmentSearchEngine
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
+    private static final RepeatedErrorLog SEARCH_ERRORS = new RepeatedErrorLog( LOGGER );
+    private static final String KEY_SEARCH = "search";
 
     @Inject
     private LuceneAppointmentIndexFactory _indexFactory;
@@ -110,10 +115,11 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
                 Document document = searcher.doc( hits [i].doc );
                 result.add( new AppointmentSearchItem( document ) );
             }
+            SEARCH_ERRORS.end( KEY_SEARCH );
         }
         catch( IOException e )
         {
-            AppLogService.error( e.getMessage( ), e );
+            SEARCH_ERRORS.error( KEY_SEARCH, "The appointment index cannot be searched, no result is given", e );
         }
         return nbResults;
     }
@@ -189,7 +195,7 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
         }
         catch( DateTimeParseException e )
         {
-            AppLogService.debug( "Malformed hour ignored in the appointment search filter" );
+            LOGGER.debug( "Malformed hour ignored in the appointment search filter" );
             return null;
         }
     }

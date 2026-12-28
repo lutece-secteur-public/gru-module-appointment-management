@@ -48,13 +48,18 @@ import org.apache.lucene.index.IndexWriterConfig.OpenMode;
 import org.apache.lucene.store.Directory;
 import org.apache.lucene.store.FSDirectory;
 
-import fr.paris.lutece.portal.service.util.AppLogService;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import fr.paris.lutece.portal.service.util.AppPathService;
 import fr.paris.lutece.portal.service.util.AppPropertiesService;
 
 @ApplicationScoped
 public class LuceneAppointmentIndexFactory
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
+    private static final RepeatedErrorLog WRITER_ERRORS = new RepeatedErrorLog( LOGGER );
+    private static final String KEY_WRITER = "writer";
     // Constants
     private static final String PATH_INDEX = "appointment-management.internalIndexer.lucene.indexPath";
     private static final String PATH_INDEX_IN_WEBAPP = "appointment-management.internalIndexer.lucene.indexInWebapp";
@@ -95,10 +100,11 @@ public class LuceneAppointmentIndexFactory
                     conf.setOpenMode( OpenMode.APPEND );
                 }
                 _indexWriter = new IndexWriter( luceneDirectory, conf );
+                WRITER_ERRORS.end( KEY_WRITER );
             }
             catch( IOException e )
             {
-                AppLogService.error( "Unable to create a new Lucene Index Writer", e );
+                WRITER_ERRORS.error( KEY_WRITER, "The appointment index cannot be opened for writing, the appointments are not indexed", e );
                 return null;
             }
         }

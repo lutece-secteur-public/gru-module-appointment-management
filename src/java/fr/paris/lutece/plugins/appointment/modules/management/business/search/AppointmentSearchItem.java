@@ -43,13 +43,15 @@ import org.apache.lucene.document.Document;
 
 import fr.paris.lutece.plugins.appointment.service.Utilities;
 import fr.paris.lutece.portal.service.search.SearchItem;
-import fr.paris.lutece.portal.service.util.AppLogService;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 
 /**
  * This class is use for processing searches in Appointment
  */
 public class AppointmentSearchItem extends SearchItem
 {
+    private static final Logger LOGGER = LogManager.getLogger( );
 
     public static final String FIELD_DATE_SUFFIX = "_date";
     public static final String FIELD_INT_SUFFIX = "_int";
@@ -240,7 +242,7 @@ public class AppointmentSearchItem extends SearchItem
             }
             catch( NumberFormatException e )
             {
-                AppLogService.error( "Unable to convert {} to integer.", strDocumentValue );
+                LOGGER.debug( "A field of a document of the appointment index is not a number" );
             }
         }
         return nReturn;
