@@ -104,6 +104,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     private static final Logger LOGGER = LogManager.getLogger( );
     private static final RepeatedErrorLog DOCUMENT_ERRORS = new RepeatedErrorLog( LOGGER );
     private static final String KEY_DOCUMENT = "document";
+    private static final String KEY_ID = "id";
 
     private static final String APPOINTMENTS = "appointments";
     private static final String PROPERTY_TYPE_LABEL_APPOINTMENTS = "module.appointment.management.search.type.appointments";
@@ -344,7 +345,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
         catch( NumberFormatException ne )
         {
-            LOGGER.debug( "The id of the document to index is not a number" );
+            DOCUMENT_ERRORS.warnWithoutException( KEY_ID, "The id of an appointment to index is not a number", ne );
             return new ArrayList<>( 0 );
         }
 

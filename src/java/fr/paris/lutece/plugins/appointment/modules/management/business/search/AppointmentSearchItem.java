@@ -43,6 +43,7 @@ import org.apache.lucene.document.Document;
 
 import fr.paris.lutece.plugins.appointment.service.Utilities;
 import fr.paris.lutece.portal.service.search.SearchItem;
+import fr.paris.lutece.portal.service.util.RepeatedErrorLog;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -52,6 +53,8 @@ import org.apache.logging.log4j.Logger;
 public class AppointmentSearchItem extends SearchItem
 {
     private static final Logger LOGGER = LogManager.getLogger( );
+    private static final RepeatedErrorLog FIELD_ERRORS = new RepeatedErrorLog( LOGGER );
+    private static final String KEY_NUMBER = "number";
 
     public static final String FIELD_DATE_SUFFIX = "_date";
     public static final String FIELD_INT_SUFFIX = "_int";
@@ -242,7 +245,7 @@ public class AppointmentSearchItem extends SearchItem
             }
             catch( NumberFormatException e )
             {
-                LOGGER.debug( "A field of a document of the appointment index is not a number" );
+                FIELD_ERRORS.warnWithoutException( KEY_NUMBER, "A field of a document of the appointment index is not a number", e );
             }
         }
         return nReturn;

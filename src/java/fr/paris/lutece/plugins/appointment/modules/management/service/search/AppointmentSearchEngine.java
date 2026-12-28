@@ -115,7 +115,11 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
                 Document document = searcher.doc( hits [i].doc );
                 result.add( new AppointmentSearchItem( document ) );
             }
-            SEARCH_ERRORS.end( KEY_SEARCH );
+            long lFailures = SEARCH_ERRORS.end( KEY_SEARCH );
+            if ( lFailures > 0 )
+            {
+                LOGGER.info( "The appointment index is searched again after {} failure(s) on this instance", lFailures );
+            }
         }
         catch( IOException e )
         {

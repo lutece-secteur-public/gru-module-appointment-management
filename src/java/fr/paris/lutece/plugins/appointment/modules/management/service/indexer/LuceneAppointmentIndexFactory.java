@@ -100,7 +100,11 @@ public class LuceneAppointmentIndexFactory
                     conf.setOpenMode( OpenMode.APPEND );
                 }
                 _indexWriter = new IndexWriter( luceneDirectory, conf );
-                WRITER_ERRORS.end( KEY_WRITER );
+                long lFailures = WRITER_ERRORS.end( KEY_WRITER );
+                if ( lFailures > 0 )
+                {
+                    LOGGER.info( "The appointment index is opened for writing again after {} failure(s) on this instance", lFailures );
+                }
             }
             catch( IOException e )
             {
