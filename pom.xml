@@ -54,6 +54,12 @@
             <type>jar</type>
             <scope>test</scope>
         </dependency>
+        <!-- used by the cache of the core, provided by the application server at runtime -->
+        <dependency>
+            <groupId>org.glassfish.jaxb</groupId>
+            <artifactId>jaxb-runtime</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <properties>
