@@ -56,6 +56,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import fr.paris.lutece.plugins.appointment.modules.management.business.indexer.AppointmentIndexerActionHome;
 import fr.paris.lutece.plugins.appointment.modules.management.business.search.AppointmentSearchItem;
 import fr.paris.lutece.portal.business.indexeraction.IndexerAction;
 import fr.paris.lutece.portal.business.indexeraction.IndexerActionHome;
@@ -278,6 +279,40 @@ public class LuteceAppointmentSearchIndexerTest extends LuteceTestCase
         {
             assertTrue( DirectoryReader.indexExists( directory ) );
         }
+    }
+
+    /**
+     * The index cannot be written: the change of the appointment stays in the queue, and the next indexing processes it
+     */
+    @Test
+    public void testFailedIndexingKeepsTheQueue( ) throws Exception
+    {
+        IndexWriter brokenWriter = _factory.getIndexWriter( true );
+        // a document to remove: without it, there is nothing to write and the indexing succeeds
+        int nIdAppointment = 987653;
+        Document document = new Document( );
+        document.add( new IntPoint( AppointmentSearchItem.FIELD_ID_APPOINTMENT, nIdAppointment ) );
+        brokenWriter.addDocument( document );
+        brokenWriter.commit( );
+        Path lock = _indexPath.resolve( IndexWriter.WRITE_LOCK_NAME );
+        Files.delete( lock );
+        Thread.sleep( 50 );
+        Files.createFile( lock );
+
+        _indexer.indexDocument( nIdAppointment, IndexerAction.TASK_DELETE );
+        waitEndOfIndexing( );
+        assertTrue( isQueued( nIdAppointment ), "The change was removed from the queue but is not in the index" );
+
+        _indexer.indexDocument( nIdAppointment + 1, IndexerAction.TASK_DELETE );
+        waitEndOfIndexing( );
+        assertFalse( isQueued( nIdAppointment ), "The change is still in the queue after a successful indexing" );
+        assertFalse( isQueued( nIdAppointment + 1 ) );
+        assertEquals( 0, countDocuments( nIdAppointment ), "The change is not in the index" );
+    }
+
+    private static boolean isQueued( int nIdAppointment )
+    {
+        return AppointmentIndexerActionHome.getListByTask( IndexerAction.TASK_DELETE ).stream( ).anyMatch( action -> action.getIdAppointment( ) == nIdAppointment );
     }
 
     /**

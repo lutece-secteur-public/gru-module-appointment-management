@@ -34,6 +34,7 @@
 package fr.paris.lutece.plugins.appointment.modules.management.service.indexer;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -103,7 +104,9 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
 {
     private static final Logger LOGGER = LogManager.getLogger( );
     private static final RepeatedErrorLog DOCUMENT_ERRORS = new RepeatedErrorLog( LOGGER );
+    private static final RepeatedErrorLog RUN_ERRORS = new RepeatedErrorLog( LOGGER );
     private static final String KEY_DOCUMENT = "document";
+    private static final String KEY_RUN = "run";
     private static final String KEY_ID = "id";
 
     private static final String APPOINTMENTS = "appointments";
@@ -493,12 +496,9 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
         }
         catch( IOException e )
         {
-            LOGGER.error( "The appointment index cannot be emptied", e );
+            throw new UncheckedIOException( "The appointment index cannot be emptied", e );
         }
-        finally
-        {
-            endIndexing( );
-        }
+        endIndexing( );
     }
 
     /**
@@ -524,7 +524,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                LOGGER.error( "The changes of the appointment index cannot be committed", e );
+                throw new UncheckedIOException( "The changes of the appointment index cannot be committed", e );
             }
         }
     }
@@ -556,6 +556,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     class IndexerRunnable implements Runnable
     {
         private final boolean _bFullIndex;
+        private int _nPendingActions;
 
         /**
          * @param bFullIndex
@@ -583,12 +584,18 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 {
                     processIndexing( );
                 }
+                long lFailures = RUN_ERRORS.end( KEY_RUN );
+                if ( lFailures > 0 )
+                {
+                    LOGGER.info( "The appointments are indexed again after {} failed indexing(s) on this instance", lFailures );
+                }
             }
             catch( Exception e )
             {
                 // the index writer may be unusable (write lock replaced, writer closed): drop it so that the next
                 // indexing opens a new one
-                LOGGER.error( "Unable to index the appointments", e );
+                RUN_ERRORS.error( KEY_RUN, "Unable to index the appointments: " + _nPendingActions
+                        + " change(s) stay in the queue, they are tried again at the next change of an appointment or at the next full indexing", e );
                 resetIndexWriter( );
             }
             finally
@@ -616,28 +623,22 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
 
                 Set<Integer> listIdsToAdd = new HashSet<>( );
                 Set<Integer> listIdsToDelete = new HashSet<>( );
+                List<Integer> listActionIds = new ArrayList<>( );
 
-                // Delete all record which must be delete
-                for ( AppointmentIndexerAction action : AppointmentIndexerActionHome.getListByTask( IndexerAction.TASK_DELETE ) )
+                // The document of a created appointment is removed first as well: it is already there when an earlier indexing failed after it
+                for ( int nIdTask : new int [ ] { IndexerAction.TASK_DELETE, IndexerAction.TASK_MODIFY, IndexerAction.TASK_CREATE } )
                 {
-                    listIdsToDelete.add( action.getIdAppointment( ) );
-                    AppointmentIndexerActionHome.remove( action.getIdAction( ) );
+                    for ( AppointmentIndexerAction action : AppointmentIndexerActionHome.getListByTask( nIdTask ) )
+                    {
+                        listActionIds.add( action.getIdAction( ) );
+                        listIdsToDelete.add( action.getIdAppointment( ) );
+                        if ( nIdTask != IndexerAction.TASK_DELETE )
+                        {
+                            listIdsToAdd.add( action.getIdAppointment( ) );
+                        }
+                    }
                 }
-
-                // Update all record which must be update
-                for ( AppointmentIndexerAction action : AppointmentIndexerActionHome.getListByTask( IndexerAction.TASK_MODIFY ) )
-                {
-                    listIdsToDelete.add( action.getIdAppointment( ) );
-                    listIdsToAdd.add( action.getIdAppointment( ) );
-                    AppointmentIndexerActionHome.remove( action.getIdAction( ) );
-                }
-
-                // Add all record which must be created
-                for ( AppointmentIndexerAction action : AppointmentIndexerActionHome.getListByTask( IndexerAction.TASK_CREATE ) )
-                {
-                    listIdsToAdd.add( action.getIdAppointment( ) );
-                    AppointmentIndexerActionHome.remove( action.getIdAction( ) );
-                }
+                _nPendingActions = listActionIds.size( );
 
                 List<Query> queryList = new ArrayList<>( TAILLE_LOT );
                 for ( Integer nIdAppointment : listIdsToDelete )
@@ -655,6 +656,10 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 processIdList( listIdsToAdd );
 
                 endIndexing( );
+
+                // only now that the index is written; an action queued meanwhile is not in the list
+                listActionIds.forEach( AppointmentIndexerActionHome::remove );
+                _nPendingActions = 0;
             }
         }
 
@@ -708,8 +713,14 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                     appointment.setUser( user );
                 }
 
-                int formId = appointment.getSlot( ).get( 0 ).getIdForm( );
-                Form form = mapForms.get( formId );
+                // checked here: an error on one appointment must not keep the whole queue waiting, an error of the database must
+                Form form = CollectionUtils.isEmpty( appointment.getSlot( ) ) ? null : mapForms.get( appointment.getSlot( ).get( 0 ).getIdForm( ) );
+                if ( form == null )
+                {
+                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( )
+                            + " has no slot or no form: it is not in the index", new IllegalStateException( ) );
+                    continue;
+                }
 
                 State appointmentState = null;
                 if ( _stateServiceInstance != null && _stateServiceInstance.isResolvable( ) )
@@ -724,7 +735,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 }
                 catch( Exception e )
                 {
-                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( ) + " cannot be indexed", e );
+                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( ) + " cannot be indexed: it is not in the index until its next change or the next full indexing", e );
                 }
 
                 if ( doc != null )
@@ -744,7 +755,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                LOGGER.error( "The appointments cannot be added to the index", e );
+                throw new UncheckedIOException( "The appointments cannot be added to the index", e );
             }
             documentList.clear( );
         }
@@ -757,7 +768,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             }
             catch( IOException e )
             {
-                LOGGER.error( "The appointments cannot be removed from the index", e );
+                throw new UncheckedIOException( "The appointments cannot be removed from the index", e );
             }
         }
     }
