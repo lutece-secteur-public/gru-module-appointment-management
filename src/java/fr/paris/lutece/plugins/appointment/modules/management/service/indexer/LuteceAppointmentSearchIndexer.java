@@ -557,6 +557,8 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
     {
         private final boolean _bFullIndex;
         private int _nPendingActions;
+        /** true while the index is emptied and filled again: it is incomplete if it stops there */
+        private boolean _bRebuilding;
 
         /**
          * @param bFullIndex
@@ -577,8 +579,10 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 {
                     // read before emptying the index: a database failure leaves the current index as it is
                     List<Integer> listAppointmentId = findAllAppointmentIds( );
+                    _bRebuilding = true;
                     deleteIndex( );
                     processIdList( listAppointmentId );
+                    _bRebuilding = false;
                 }
                 while ( _bIndexToLunch.compareAndSet( true, false ) )
                 {
@@ -594,8 +598,10 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
             {
                 // the index writer may be unusable (write lock replaced, writer closed): drop it so that the next
                 // indexing opens a new one
-                RUN_ERRORS.error( KEY_RUN, "Unable to index the appointments: " + _nPendingActions
-                        + " change(s) stay in the queue, they are tried again at the next change of an appointment or at the next full indexing", e );
+                String strState = _bRebuilding ? "the index is incomplete until the next full indexing"
+                        : ( _nPendingActions > 0 ? _nPendingActions + " change(s)" : "the changes" )
+                                + " stay in the queue, they are tried again at the next change of an appointment or at the next full indexing";
+                RUN_ERRORS.error( KEY_RUN, "Unable to index the appointments: " + strState, e );
                 resetIndexWriter( );
             }
             finally
@@ -717,8 +723,8 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 Form form = CollectionUtils.isEmpty( appointment.getSlot( ) ) ? null : mapForms.get( appointment.getSlot( ).get( 0 ).getIdForm( ) );
                 if ( form == null )
                 {
-                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( )
-                            + " has no slot or no form: it is not in the index", new IllegalStateException( ) );
+                    DOCUMENT_ERRORS.errorWithoutException( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( )
+                            + " has no slot or no form: it is not in the index" );
                     continue;
                 }
 
@@ -735,7 +741,7 @@ public class LuteceAppointmentSearchIndexer implements IAppointmentSearchIndexer
                 }
                 catch( Exception e )
                 {
-                    DOCUMENT_ERRORS.error( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( ) + " cannot be indexed: it is not in the index until its next change or the next full indexing", e );
+                    DOCUMENT_ERRORS.errorWithoutMessages( KEY_DOCUMENT, "The appointment " + appointment.getIdAppointment( ) + " cannot be indexed: it is not in the index until its next change or the next full indexing", e );
                 }
 
                 if ( doc != null )
