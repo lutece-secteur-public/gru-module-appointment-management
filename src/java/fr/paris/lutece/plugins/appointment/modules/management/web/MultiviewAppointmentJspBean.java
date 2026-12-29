@@ -33,6 +33,8 @@
  */
 package fr.paris.lutece.plugins.appointment.modules.management.web;
 
+import java.util.Map;
+import fr.paris.lutece.portal.service.security.AccessLoggerConstants;
 import java.sql.Date;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -240,6 +242,7 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
         ExcelAppointmentGenerator generator = new ExcelAppointmentGenerator( defaultColumnList, locale, listAppointmentsDTO, new ArrayList<>( ) );
 
         _temporaryFileGeneratorService.generateFile( generator, getUser( ) );
+        logAdminAction( AccessLoggerConstants.EVENT_TYPE_READ, "appointment.exportMultiviewAppointments", Map.of( "appointments", listAppointmentsDTO.size( ) ) );
         addInfo( "appointment.export.async.message", locale );
 
         return getMultiviewAppointments( request );
