@@ -350,6 +350,13 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
         return formList.stream( ).map( ReferenceItem::getCode ).map( Integer::parseInt ).collect( Collectors.toList( ) );
     }
 
+    /**
+     * Get the forms whose appointments the user may view, with the same permission as the page and the export of the appointments of a form
+     * 
+     * @param user
+     *            The user
+     * @return the forms, after an empty item
+     */
     private ReferenceList getListForms( User user )
     {
         ReferenceList refListForms = new ReferenceList( );
@@ -357,7 +364,7 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
 
         List<Form> formList = FormHome.findAllForms( );
         formList = (List<Form>) AdminWorkgroupService.getAuthorizedCollection( formList, user );
-        formList = (List<Form>) RBACService.getAuthorizedCollection( formList, AppointmentResourceIdService.PERMISSION_VIEW_FORM, user );
+        formList = (List<Form>) RBACService.getAuthorizedCollection( formList, AppointmentResourceIdService.PERMISSION_VIEW_APPOINTMENT, user );
 
         for ( Form form : formList )
         {
