@@ -185,7 +185,7 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
             }
 
         ReferenceList formList = getListForms( getUser( ) );
-        _filter.setIdFormList( formList.stream( ).map( ReferenceItem::getCode ).map( Integer::parseInt ).collect( Collectors.toList( ) ) );
+        _filter.setIdFormList( getListIdForms( formList ) );
 
         List<AppointmentSearchItem> appointmentList = new ArrayList<>( );
         int nbResults = _appointmentSearchService.search( appointmentList, _filter, getIndexStart( ), _nItemsPerPage, _sortConfig );
@@ -224,6 +224,8 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
         List<AppointmentDTO> listAppointmentsDTO = new ArrayList<>( );
         if ( _filter != null )
         {
+            // The filter of the session keeps the forms of the last display: they are read again for the user who exports
+            _filter.setIdFormList( getListIdForms( getListForms( getUser( ) ) ) );
             List<AppointmentSearchItem> appointmentList = new ArrayList<>( );
             _appointmentSearchService.search( appointmentList, _filter, 0, 0, _sortConfig );
 
@@ -341,6 +343,11 @@ public class MultiviewAppointmentJspBean extends MVCAdminJspBean
     private int getIndexStart( )
     {
         return ( getCurrentPageIndex( ) - 1 ) * _nItemsPerPage;
+    }
+
+    private List<Integer> getListIdForms( ReferenceList formList )
+    {
+        return formList.stream( ).map( ReferenceItem::getCode ).map( Integer::parseInt ).collect( Collectors.toList( ) );
     }
 
     private ReferenceList getListForms( User user )

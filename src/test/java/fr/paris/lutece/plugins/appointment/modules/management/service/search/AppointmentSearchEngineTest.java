@@ -61,7 +61,7 @@ import fr.paris.lutece.plugins.appointment.modules.management.business.search.Mu
 import fr.paris.lutece.plugins.appointment.modules.management.service.indexer.LuceneAppointmentIndexFactory;
 
 /**
- * Period filter of the multiview search: an hour that is not HH:mm, stored in the session filter by an earlier request, is ignored
+ * Period and form filters of the multiview search: an hour that is not HH:mm, stored in the session filter by an earlier request, is ignored
  */
 public class AppointmentSearchEngineTest
 {
@@ -153,5 +153,27 @@ public class AppointmentSearchEngineTest
     {
         assertEquals( 1, count( null, "7h00" ) );
         assertEquals( 1, count( "<script>", "25:99" ) );
+    }
+
+    private int count( List<Integer> listIdForm, int nIdForm )
+    {
+        MultiviewFilter filter = new MultiviewFilter( );
+        filter.setIdFormList( listIdForm );
+        filter.setIdForm( nIdForm );
+        return _engine.getSearchResult( new ArrayList<>( ), filter, Integer.MAX_VALUE - 1, 1, null );
+    }
+
+    /**
+     * The selected form narrows the list of the forms of the user, it does not replace it
+     */
+    @Test
+    public void testSelectedFormNarrowsTheFormsOfTheUser( )
+    {
+        assertEquals( 1, count( List.of( -1, ID_FORM ), ID_FORM ) );
+        assertEquals( 1, count( List.of( -1, ID_FORM ), -1 ) );
+        assertEquals( 0, count( List.of( -1, ID_FORM ), ID_FORM + 1 ) );
+        assertEquals( 0, count( List.of( -1, ID_FORM + 1 ), ID_FORM ) );
+        assertEquals( 0, count( List.of( -1 ), ID_FORM ) );
+        assertEquals( 0, count( null, ID_FORM ) );
     }
 }

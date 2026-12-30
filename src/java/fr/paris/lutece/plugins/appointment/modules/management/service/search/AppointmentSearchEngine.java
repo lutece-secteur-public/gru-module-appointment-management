@@ -136,14 +136,12 @@ public class AppointmentSearchEngine implements IAppointmentSearchEngine
             Query query = IntPoint.newExactQuery( AppointmentSearchItem.FIELD_ID_CATEGORY, filter.getIdCategory( ) );
             builder.add( query, BooleanClause.Occur.MUST );
         }
+        // The list of the forms of the user always applies, the selected form only narrows it
+        List<Integer> listIdForm = filter.getIdFormList( ) != null ? filter.getIdFormList( ) : List.of( );
+        builder.add( IntPoint.newSetQuery( AppointmentSearchItem.FIELD_ID_FORM, listIdForm ), BooleanClause.Occur.MUST );
         if ( filter.getIdForm( ) > 0 )
         {
             Query query = IntPoint.newExactQuery( AppointmentSearchItem.FIELD_ID_FORM, filter.getIdForm( ) );
-            builder.add( query, BooleanClause.Occur.MUST );
-        }
-        else
-        {
-            Query query = IntPoint.newSetQuery( AppointmentSearchItem.FIELD_ID_FORM, filter.getIdFormList( ) );
             builder.add( query, BooleanClause.Occur.MUST );
         }
         if ( StringUtils.isNotEmpty( filter.getFirstName( ) ) )
